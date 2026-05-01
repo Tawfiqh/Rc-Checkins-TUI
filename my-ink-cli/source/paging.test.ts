@@ -4,10 +4,17 @@ import {
 	nextPageIndex,
 	previousPageIndex,
 	topicsPageSize,
-} from './paging.ts';
+} from './paging.js';
 
 test('getTopicsPage: empty list uses one page', t => {
 	const r = getTopicsPage([], 0);
+	t.is(r.totalPages, 1);
+	t.is(r.pageIndex, 0);
+	t.deepEqual(r.slice, []);
+});
+
+test('getTopicsPage: non-array payload is treated as empty', t => {
+	const r = getTopicsPage({pairs: [1, 2]}, 0);
 	t.is(r.totalPages, 1);
 	t.is(r.pageIndex, 0);
 	t.deepEqual(r.slice, []);

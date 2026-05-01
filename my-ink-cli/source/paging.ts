@@ -7,16 +7,16 @@ export type TopicsPage<T> = {
 };
 
 export function getTopicsPage<T>(
-	items: readonly T[],
+	items: unknown,
 	pageIndex: number,
 	pageSize: number = topicsPageSize,
 ): TopicsPage<T> {
-	const totalPages =
-		items.length === 0 ? 1 : Math.ceil(items.length / pageSize);
+	const list: T[] = Array.isArray(items) ? (items as T[]) : [];
+	const totalPages = list.length === 0 ? 1 : Math.ceil(list.length / pageSize);
 	const maxPage = Math.max(0, totalPages - 1);
 	const safeIndex = Math.min(Math.max(0, pageIndex), maxPage);
 	const start = safeIndex * pageSize;
-	const slice = [...items].slice(start, start + pageSize);
+	const slice = list.slice(start, start + pageSize);
 	return {slice, totalPages, pageIndex: safeIndex};
 }
 

@@ -25,8 +25,8 @@ const cli = meow(
 		},
 	},
 );
-const {waitUntilExit} = render(<App name={cli.flags.name} />);
 
-await waitUntilExit();
-
-console.log('App exited');
+render(<App name={cli.flags.name} />, {
+	interactive: true,
+	alternateScreen: true,
+});

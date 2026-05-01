@@ -1,43 +1,56 @@
-import React, {useEffect, useState} from 'react';
-import {Box, Text, useInput} from 'ink';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
+import {Box, Text, useInput, useStdout} from 'ink';
+import {ScrollView, type ScrollViewRef} from 'ink-scroll-view';
 import {
-	getTopicsPage,
-	nextPageIndex,
-	previousPageIndex,
-	topicsPageSize,
-} from './paging.js';
+	parseTopicKeyedCheckins,
+	type CheckinItem,
+} from './parse-checkin-payload.js';
 
 type Props = {
 	readonly name: string | undefined;
 };
 
-type CheckinItem = {
-	id: string | number;
-	name: string;
-};
-
-async function loadFromApi(): Promise<CheckinItem[]> {
+async function loadFromApi(): Promise<{
+	readonly items: CheckinItem[];
+	readonly invalidShape: boolean;
+}> {
 	const response = await fetch('http://localhost:8000/api/checkin-pair');
 	if (!response.ok) {
 		throw new Error(`HTTP ${response.status}`);
 	}
 
-	return (await response.json()) as CheckinItem[];
+	const payload: unknown = await response.json();
+	return parseTopicKeyedCheckins(payload);
 }
+
+/** Rows reserved for greeting, borders, and footer hints (not inside the scroll viewport). */
+const reservedRows = 7;
 
 export default function App({name = 'Stranger'}: Props) {
 	const [data, setData] = useState<CheckinItem[]>();
 	const [error, setError] = useState<string>();
-	const [pageIndex, setPageIndex] = useState(0);
+	const [scrollOffset, setScrollOffset] = useState(0);
+	const scrollRef = useRef<ScrollViewRef>(null);
+	const {stdout} = useStdout();
+
+	const scrollHeight = useMemo(() => {
+		const rows = stdout?.rows ?? 24;
+		return Math.max(8, rows - reservedRows);
+	}, [stdout?.rows]);
 
 	useEffect(() => {
 		let cancelled = false;
 
 		void (async () => {
 			try {
-				const result = await loadFromApi();
+				const {items, invalidShape} = await loadFromApi();
 				if (!cancelled) {
-					setData(result);
+					setData(items);
+					if (invalidShape) {
+						setError(
+							'API body must be a JSON object: topic name → array of check-ins',
+						);
+					}
 				}
 			} catch (error_: unknown) {
 				if (!cancelled) {
@@ -52,71 +65,104 @@ export default function App({name = 'Stranger'}: Props) {
 	}, []);
 
 	useEffect(() => {
-		if (data === undefined) {
-			return;
-		}
+		const handleResize = () => {
+			scrollRef.current?.remeasure();
+		};
 
-		const totalPages =
-			data.length === 0 ? 1 : Math.ceil(data.length / topicsPageSize);
-		setPageIndex(i => Math.min(i, Math.max(0, totalPages - 1)));
+		stdout?.on('resize', handleResize);
+		return () => {
+			stdout?.off('resize', handleResize);
+		};
+	}, [stdout]);
+
+	useEffect(() => {
+		if (data !== undefined && data.length > 0) {
+			queueMicrotask(() => {
+				scrollRef.current?.scrollToTop();
+				setScrollOffset(0);
+			});
+		}
 	}, [data]);
 
-	const topicsPage =
-		data === undefined
-			? undefined
-			: getTopicsPage(data, pageIndex, topicsPageSize);
+	const listActive = data !== undefined && data.length > 0;
 
 	useInput(
 		(_input, key) => {
-			if (topicsPage === undefined || data === undefined || data.length === 0) {
+			const view = scrollRef.current;
+			if (view === null) {
 				return;
 			}
 
-			const {totalPages} = topicsPage;
+			if (key.upArrow) {
+				view.scrollBy(-1);
+			}
 
-			if (key.pageDown) {
-				setPageIndex(i => nextPageIndex(i, totalPages));
+			if (key.downArrow) {
+				view.scrollBy(1);
 			}
 
 			if (key.pageUp) {
-				setPageIndex(i => previousPageIndex(i));
+				const height = view.getViewportHeight() || 1;
+				view.scrollBy(-height);
 			}
 
-			if (key.end) {
-				setPageIndex(Math.max(0, totalPages - 1));
-			}
-
-			if (key.home) {
-				setPageIndex(0);
+			if (key.pageDown) {
+				const height = view.getViewportHeight() || 1;
+				view.scrollBy(height);
 			}
 		},
-		{isActive: data !== undefined && data.length > 0},
+		{isActive: listActive},
 	);
 
 	return (
 		<Box flexDirection="column">
-			<Box flexDirection="row" flexWrap="wrap">
+			<Box flexDirection="row" flexWrap="wrap" marginBottom={1}>
 				<Text>
 					Hello, <Text color="red">{name} !!</Text>
 				</Text>
 				{error !== undefined && <Text color="yellow"> ({error})</Text>}
 			</Box>
 
-			{topicsPage !== undefined && (
-				<Box flexDirection="column" marginTop={1}>
-					{topicsPage.slice.map(item => (
-						<Box key={String(item.id)} marginBottom={1}>
-							<Text>{item.name}</Text>
-						</Box>
-					))}
-					{topicsPage.totalPages > 1 && (
-						<Box marginTop={1}>
-							<Text dimColor>
-								Page {topicsPage.pageIndex + 1} of {topicsPage.totalPages} ·
-								PgUp/PgDn · Home/End
-							</Text>
-						</Box>
-					)}
+			{data !== undefined && data.length === 0 && (
+				<Text dimColor>No check-in pairs returned.</Text>
+			)}
+
+			{listActive && (
+				<Box flexDirection="column">
+					<Box
+						borderStyle="round"
+						borderColor="cyan"
+						flexDirection="column"
+						height={scrollHeight}
+						width="100%"
+						paddingX={1}
+					>
+						<ScrollView ref={scrollRef} flexGrow={1} onScroll={setScrollOffset}>
+							{data.map(item => (
+								<Box
+									key={`${item.topic}:${item.user_id}:${item.timestamp}`}
+									flexDirection="column"
+									marginBottom={1}
+								>
+									<Text>
+										<Text bold color="green">
+											•{' '}
+										</Text>
+										<Text dimColor>{item.topic}: </Text>
+										{item.name}
+									</Text>
+									<Text dimColor wrap="wrap">
+										{item.preview}
+									</Text>
+								</Box>
+							))}
+						</ScrollView>
+					</Box>
+					<Box marginTop={1}>
+						<Text dimColor>
+							↑↓ line · PgUp/PgDn page · offset {scrollOffset}
+						</Text>
+					</Box>
 				</Box>
 			)}
 		</Box>
