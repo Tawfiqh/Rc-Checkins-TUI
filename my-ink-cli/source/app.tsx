@@ -1,15 +1,11 @@
-import React, {useEffect, useMemo, useRef, useState} from 'react';
-import {Box, Text, useInput, useStdout} from 'ink';
-import {ScrollView, type ScrollViewRef} from 'ink-scroll-view';
-import {groupCheckinsByTopicInFirstSeenOrder} from './group-checkins-by-topic.js';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Box, Text, useInput, useStdout } from 'ink';
+import { ScrollView, type ScrollViewRef } from 'ink-scroll-view';
+import { groupCheckinsByTopicInFirstSeenOrder } from './group-checkins-by-topic.js';
 import {
 	parseTopicKeyedCheckins,
 	type CheckinItem,
 } from './parse-checkin-payload.js';
-
-type Props = {
-	readonly name: string | undefined;
-};
 
 type PanelFocus = 'categories' | 'people';
 
@@ -52,7 +48,7 @@ function scrollItemIntoView(view: ScrollViewRef, index: number): void {
 	view.scrollTo(clamped);
 }
 
-export default function App({name = 'Stranger'}: Props) {
+export default function App() {
 	const [data, setData] = useState<CheckinItem[]>();
 	const [error, setError] = useState<string>();
 	const [peopleScrollOffset, setPeopleScrollOffset] = useState(0);
@@ -60,7 +56,7 @@ export default function App({name = 'Stranger'}: Props) {
 	const [panelFocus, setPanelFocus] = useState<PanelFocus>('categories');
 	const categoryScrollRef = useRef<ScrollViewRef>(null);
 	const peopleScrollRef = useRef<ScrollViewRef>(null);
-	const {stdout} = useStdout();
+	const { stdout } = useStdout();
 
 	const topicGroups = useMemo(
 		() => groupCheckinsByTopicInFirstSeenOrder(data ?? []),
@@ -80,7 +76,7 @@ export default function App({name = 'Stranger'}: Props) {
 
 		void (async () => {
 			try {
-				const {items, invalidShape} = await loadFromApi();
+				const { items, invalidShape } = await loadFromApi();
 				if (!cancelled) {
 					setData(items);
 					if (invalidShape) {
@@ -205,7 +201,7 @@ export default function App({name = 'Stranger'}: Props) {
 				view.scrollBy(height);
 			}
 		},
-		{isActive: listActive},
+		{ isActive: listActive },
 	);
 
 	const categoryBorder = panelFocus === 'categories' ? 'cyan' : 'gray';
@@ -214,9 +210,6 @@ export default function App({name = 'Stranger'}: Props) {
 	return (
 		<Box flexDirection="column">
 			<Box flexDirection="row" flexWrap="wrap" marginBottom={1}>
-				<Text>
-					Hello, <Text color="red">{name} !!</Text>
-				</Text>
 				{error !== undefined && <Text color="yellow"> ({error})</Text>}
 			</Box>
 
