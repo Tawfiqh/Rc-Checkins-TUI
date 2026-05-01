@@ -2,20 +2,22 @@
 
 ## What we're building
 
-A small Ink (React-in-the-terminal) CLI in `my-ink-cli` that greets the user and loads **check-in pair** topics from a local API (`http://localhost:8000/api/checkin-pair`). The list can be long, so users **scroll** inside a fixed viewport with the keyboard instead of dumping the whole list or paging fixed-size chunks manually.
+A small Ink (React-in-the-terminal) CLI in `my-ink-cli` that greets the user and loads **check-in pair** topics from a local API (`http://localhost:8000/api/checkin-pair`). The UI uses **two panels**: a **category** list (one row per API topic bucket) and a **people** list for the **selected category only**. Each panel has its own `ScrollView` viewport; keyboard focus picks which panel reacts to arrow keys.
 
 ## How it works (high level)
 
 1. `cli.tsx` parses flags with `meow` and calls `render(<App />, { interactive: true, alternateScreen: true })` so the TUI draws on the terminal’s **alternate screen** (like vim/htop): on exit, the previous scrollback is restored instead of leaving the session output mixed with the UI.
-2. `App` fetches JSON from the API; `parseTopicKeyedCheckins` (in `parse-checkin-payload.ts`) turns the body into a flat list and stores it in React state.
-3. Topics render inside **[ink-scroll-view](https://github.com/ByteLandTechnology/ink-scroll-view)** `ScrollView`: a bordered viewport that clips overflow and shifts content with `marginTop` (see that project’s README diagram).
-4. Ink’s `useInput` drives scrolling: **↑/↓** move one line, **PgUp/PgDn** move by viewport height (same pattern as the library’s docs).
-5. `useStdout` supplies terminal row count so the scroll area height is `rows − reservedHeaderFooter`. A `resize` listener calls `scrollRef.current?.remeasure()` so layout stays correct after the user resizes the terminal.
-6. A dim footer shows key hints and the current scroll offset from `onScroll`.
+2. `App` fetches JSON from the API; `parseTopicKeyedCheckins` turns the body into a flat list and stores it in React state.
+3. `groupCheckinsByTopicInFirstSeenOrder` (in `group-checkins-by-topic.ts`) rebuilds **topic groups** in first-seen order (same order as the flattened list walk) so the category panel matches API ordering without re-parsing the raw map.
+4. Two side-by-side bordered panels (Ink `Box`): **Categories** (~36% width) and **People & check-ins** (remaining width). Each wraps an **ink-scroll-view** `ScrollView`.
+5. **Focus** (`categories` | `people`): **Tab** or **←/→** switches focus. The active panel’s border is **cyan**; the inactive panel is **gray**. With focus on **categories**, **↑/↓** moves the **selected topic** (and the right panel shows only that topic’s rows). The category list auto-scrolls so the selected row stays visible (`getItemPosition` + `scrollTo`). With focus on **people**, **↑/↓** and **PgUp/PgDn** scroll the people list; changing the category resets that list to the top.
+6. `useStdout` supplies terminal row count so both panels share the same height: `rows − reservedHeaderFooter`. A `resize` listener calls `remeasure()` on **both** scroll refs.
+7. A dim footer shows key hints and the people list’s scroll offset.
 
 ## Key decisions and why
 
-- **`ink-scroll-view` instead of hand-rolled paging in the UI** — Smooth line/page scrolling, stable measurement, and a clear viewport (bordered box). The older `paging.ts` helpers remain in the repo for unit-tested page math if you ever need server-side or non-UI paging again; the main screen no longer uses them.
+- **`ink-scroll-view` instead of hand-rolled paging in the UI** — Smooth line/page scrolling, stable measurement, and a clear viewport (bordered box). The older `paging.ts` helpers remain in the repo for unit-tested page math if you ever need server-side or non-UI paging again; the main screen does not use them for the primary layout.
+- **Two panels + topic grouping** — Users pick a **category** first, then read **people** in that bucket only (large APIs stay navigable). Grouping lives in a tiny pure module with AVA tests so interviewers can reason about ordering without reading Ink layout code.
 - **Ink **v7** + React **19** + Node **≥22** — `alternateScreen` (and the current Ink README options like `interactive`) ship in Ink 7; Ink 7 requires React ≥19.2 and Node ≥22. **`ink-scroll-view`** still lists peer `ink: ^5 || ^6`, so `my-ink-cli/.npmrc` sets **`legacy-peer-deps=true`** so npm installs Ink 7 anyway; the component has worked in practice, but if something breaks, check for an `ink-scroll-view` release that adds Ink 7 to peers.
 - **`alternateScreen: true`** — Keeps the main shell scrollback clean while the app runs; tradeoff: no scrollback inside the TUI session (normal for full-screen TUIs). Ignored when stdout is not a TTY (CI, pipes).
 - **`useInput` + ref methods** — The scroll component does not capture stdin; the app calls `scrollBy` / `scrollToTop` on `ScrollViewRef` (per library design).
@@ -24,10 +26,11 @@ A small Ink (React-in-the-terminal) CLI in `my-ink-cli` that greets the user and
 ## How each piece works
 
 - **`source/parse-checkin-payload.ts`** — Accepts a **topic-keyed map** (each value is an **array** of rows). Extra non-array keys (metadata) are ignored; the map may also live under `items`, `data`, `pairs`, `topics`, or `checkins`. Each row is normalized from the Zulip-style API (`name` required; `user_id` / `timestamp` as number or numeric string; other string fields default to `''`). The parser adds `topic` from the bucket key. `invalidShape` is set when the body is not a usable object or when non-array keys sit beside buckets (metadata warning while still showing rows).
-- **`source/app.tsx`** — Fetches data; keeps `scrollOffset` from `onScroll` for the footer; wires `useInput` to `scrollRef`; wraps the list in a round cyan border; subscribes to `stdout` resize for `remeasure()`. Each entry shows `topic: name` and a wrapped preview line.
-- **`source/paging.ts`** — `getTopicsPage` returns `{ slice, totalPages, pageIndex }` with clamped page index. Helpers `nextPageIndex` / `previousPageIndex` are unchanged. **Not imported by `app.tsx` anymore**; tests still cover this module.
+- **`source/app.tsx`** — Fetches data; derives `topicGroups`; tracks `selectedTopicIndex` and `panelFocus`; two `ScrollView` refs; `useInput` routes arrows to either category selection or people scrolling; category selection uses `scrollItemIntoView` helper; people panel shows `name` + preview (topic is in the header, not repeated on every row).
+- **`source/group-checkins-by-topic.ts`** — `groupCheckinsByTopicInFirstSeenOrder(items)` returns `{ topic, items }[]` preserving the order topics **first appear** in the flat `items` array.
+- **`source/paging.ts`** — `getTopicsPage` returns `{ slice, totalPages, pageIndex }` with clamped page index. Helpers `nextPageIndex` / `previousPageIndex` are unchanged. **Not imported by `app.tsx`**; tests still cover this module.
 
-**Example:** Twenty topics in a 12-row-high viewport: you see ~12 lines at once, scroll down with ↓ or PgDn to reveal the rest; resizing the terminal changes viewport height and triggers remeasure.
+**Example:** Three API topics and dozens of people: the left column lists the three topic names with counts; **↑/↓** (categories focused) highlights `#general`, then `#random`; the right column only lists check-ins for the highlighted topic. **Tab** then **↓** scrolls within that list.
 
 ## Things that don't work well
 
@@ -38,5 +41,5 @@ A small Ink (React-in-the-terminal) CLI in `my-ink-cli` that greets the user and
 
 ## Key metrics and results
 
-- **Unit tests:** AVA covers `paging.ts` and `parse-checkin-payload.ts` (compiled to `dist/*.test.js`).
+- **Unit tests:** AVA covers `paging.ts`, `parse-checkin-payload.ts`, and `group-checkins-by-topic.ts` (compiled to `dist/*.test.js`).
 - **Stack:** `ink` ^7, `ink-scroll-view` ^0.3.x, `react` ^19 (see `.npmrc` for peer-deps note).

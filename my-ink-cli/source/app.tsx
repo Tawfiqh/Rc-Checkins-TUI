@@ -1,6 +1,7 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {Box, Text, useInput, useStdout} from 'ink';
 import {ScrollView, type ScrollViewRef} from 'ink-scroll-view';
+import {groupCheckinsByTopicInFirstSeenOrder} from './group-checkins-by-topic.js';
 import {
 	parseTopicKeyedCheckins,
 	type CheckinItem,
@@ -9,6 +10,8 @@ import {
 type Props = {
 	readonly name: string | undefined;
 };
+
+type PanelFocus = 'categories' | 'people';
 
 async function loadFromApi(): Promise<{
 	readonly items: CheckinItem[];
@@ -24,14 +27,48 @@ async function loadFromApi(): Promise<{
 }
 
 /** Rows reserved for greeting, borders, and footer hints (not inside the scroll viewport). */
-const reservedRows = 7;
+const reservedRows = 8;
+
+function scrollItemIntoView(view: ScrollViewRef, index: number): void {
+	const pos = view.getItemPosition(index);
+	if (pos === null) {
+		return;
+	}
+
+	const viewportHeight = view.getViewportHeight();
+	let offset = view.getScrollOffset();
+	const itemTop = pos.top;
+	const itemBottom = pos.top + pos.height;
+	const viewBottom = offset + viewportHeight;
+
+	if (itemTop < offset) {
+		offset = itemTop;
+	} else if (itemBottom > viewBottom) {
+		offset = itemBottom - viewportHeight;
+	}
+
+	const bottom = view.getBottomOffset();
+	const clamped = Math.max(0, Math.min(offset, bottom));
+	view.scrollTo(clamped);
+}
 
 export default function App({name = 'Stranger'}: Props) {
 	const [data, setData] = useState<CheckinItem[]>();
 	const [error, setError] = useState<string>();
-	const [scrollOffset, setScrollOffset] = useState(0);
-	const scrollRef = useRef<ScrollViewRef>(null);
+	const [peopleScrollOffset, setPeopleScrollOffset] = useState(0);
+	const [selectedTopicIndex, setSelectedTopicIndex] = useState(0);
+	const [panelFocus, setPanelFocus] = useState<PanelFocus>('categories');
+	const categoryScrollRef = useRef<ScrollViewRef>(null);
+	const peopleScrollRef = useRef<ScrollViewRef>(null);
 	const {stdout} = useStdout();
+
+	const topicGroups = useMemo(
+		() => groupCheckinsByTopicInFirstSeenOrder(data ?? []),
+		[data],
+	);
+
+	const selectedGroup = topicGroups[selectedTopicIndex];
+	const selectedItems: readonly CheckinItem[] = selectedGroup?.items ?? [];
 
 	const scrollHeight = useMemo(() => {
 		const rows = stdout?.rows ?? 24;
@@ -66,7 +103,8 @@ export default function App({name = 'Stranger'}: Props) {
 
 	useEffect(() => {
 		const handleResize = () => {
-			scrollRef.current?.remeasure();
+			categoryScrollRef.current?.remeasure();
+			peopleScrollRef.current?.remeasure();
 		};
 
 		stdout?.on('resize', handleResize);
@@ -76,19 +114,75 @@ export default function App({name = 'Stranger'}: Props) {
 	}, [stdout]);
 
 	useEffect(() => {
+		if (topicGroups.length === 0) {
+			return;
+		}
+
+		setSelectedTopicIndex(index => Math.min(index, topicGroups.length - 1));
+	}, [topicGroups.length]);
+
+	useEffect(() => {
 		if (data !== undefined && data.length > 0) {
 			queueMicrotask(() => {
-				scrollRef.current?.scrollToTop();
-				setScrollOffset(0);
+				setSelectedTopicIndex(0);
+				setPanelFocus('categories');
+				categoryScrollRef.current?.scrollToTop();
+				peopleScrollRef.current?.scrollToTop();
+				setPeopleScrollOffset(0);
 			});
 		}
 	}, [data]);
+
+	useEffect(() => {
+		queueMicrotask(() => {
+			peopleScrollRef.current?.scrollToTop();
+			setPeopleScrollOffset(0);
+		});
+	}, [selectedTopicIndex]);
+
+	useEffect(() => {
+		const view = categoryScrollRef.current;
+		if (view === null || topicGroups.length === 0) {
+			return;
+		}
+
+		queueMicrotask(() => {
+			scrollItemIntoView(view, selectedTopicIndex);
+		});
+	}, [selectedTopicIndex, topicGroups]);
 
 	const listActive = data !== undefined && data.length > 0;
 
 	useInput(
 		(_input, key) => {
-			const view = scrollRef.current;
+			if (key.tab) {
+				setPanelFocus(f => (f === 'categories' ? 'people' : 'categories'));
+				return;
+			}
+
+			if (key.leftArrow && panelFocus === 'people') {
+				setPanelFocus('categories');
+				return;
+			}
+
+			if (key.rightArrow && panelFocus === 'categories') {
+				setPanelFocus('people');
+				return;
+			}
+
+			if (panelFocus === 'categories') {
+				if (key.upArrow) {
+					setSelectedTopicIndex(i => Math.max(0, i - 1));
+				}
+
+				if (key.downArrow) {
+					setSelectedTopicIndex(i => Math.min(topicGroups.length - 1, i + 1));
+				}
+
+				return;
+			}
+
+			const view = peopleScrollRef.current;
 			if (view === null) {
 				return;
 			}
@@ -114,6 +208,9 @@ export default function App({name = 'Stranger'}: Props) {
 		{isActive: listActive},
 	);
 
+	const categoryBorder = panelFocus === 'categories' ? 'cyan' : 'gray';
+	const peopleBorder = panelFocus === 'people' ? 'cyan' : 'gray';
+
 	return (
 		<Box flexDirection="column">
 			<Box flexDirection="row" flexWrap="wrap" marginBottom={1}>
@@ -129,38 +226,88 @@ export default function App({name = 'Stranger'}: Props) {
 
 			{listActive && (
 				<Box flexDirection="column">
-					<Box
-						borderStyle="round"
-						borderColor="cyan"
-						flexDirection="column"
-						height={scrollHeight}
-						width="100%"
-						paddingX={1}
-					>
-						<ScrollView ref={scrollRef} flexGrow={1} onScroll={setScrollOffset}>
-							{data.map(item => (
-								<Box
-									key={`${item.topic}:${item.user_id}:${item.timestamp}`}
-									flexDirection="column"
-									marginBottom={1}
-								>
-									<Text>
-										<Text bold color="green">
-											•{' '}
+					<Box flexDirection="row" width="100%">
+						<Box
+							borderStyle="round"
+							borderColor={categoryBorder}
+							flexDirection="column"
+							height={scrollHeight}
+							width="36%"
+							paddingX={1}
+						>
+							<Box marginBottom={1}>
+								<Text bold={panelFocus === 'categories'}>Categories</Text>
+							</Box>
+							<ScrollView ref={categoryScrollRef} flexGrow={1}>
+								{topicGroups.map((group, index) => {
+									const isSelected = index === selectedTopicIndex;
+									return (
+										<Box key={group.topic}>
+											<Text
+												bold={isSelected}
+												color={isSelected ? 'green' : undefined}
+												dimColor={!isSelected}
+											>
+												{isSelected ? '› ' : '  '}
+												{group.topic}{' '}
+												<Text dimColor>({group.items.length})</Text>
+											</Text>
+										</Box>
+									);
+								})}
+							</ScrollView>
+						</Box>
+						<Box
+							borderStyle="round"
+							borderColor={peopleBorder}
+							flexDirection="column"
+							flexGrow={1}
+							height={scrollHeight}
+							marginLeft={1}
+							paddingX={1}
+						>
+							<Box marginBottom={1} flexDirection="column">
+								<Text bold={panelFocus === 'people'}>People & check-ins</Text>
+								{selectedGroup !== undefined && (
+									<Text dimColor wrap="truncate">
+										{selectedGroup.topic} · {selectedItems.length} in this
+										category
+									</Text>
+								)}
+							</Box>
+							<ScrollView
+								ref={peopleScrollRef}
+								flexGrow={1}
+								onScroll={setPeopleScrollOffset}
+							>
+								{selectedItems.map(item => (
+									<Box
+										key={`${item.topic}:${item.user_id}:${item.timestamp}`}
+										flexDirection="column"
+										marginBottom={1}
+									>
+										<Text>
+											<Text bold color="green">
+												•{' '}
+											</Text>
+											{item.name}
 										</Text>
-										<Text dimColor>{item.topic}: </Text>
-										{item.name}
-									</Text>
-									<Text dimColor wrap="wrap">
-										{item.preview}
-									</Text>
-								</Box>
-							))}
-						</ScrollView>
+										<Text dimColor wrap="wrap">
+											{item.preview}
+										</Text>
+									</Box>
+								))}
+							</ScrollView>
+						</Box>
 					</Box>
 					<Box marginTop={1}>
 						<Text dimColor>
-							↑↓ line · PgUp/PgDn page · offset {scrollOffset}
+							Tab / ←→ focus · ↑↓{' '}
+							{panelFocus === 'categories'
+								? 'change category'
+								: 'scroll people'}
+							{' · '}
+							PgUp/PgDn page (people) · offset {peopleScrollOffset}
 						</Text>
 					</Box>
 				</Box>
