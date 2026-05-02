@@ -4,6 +4,11 @@
 
 A small Ink (React-in-the-terminal) CLI in `rcAskZulip` that greets the user and loads **check-in pair** topics from a local API (`http://localhost:8000/api/checkin-pair`). The UI uses **two panels**: a **category** list (one row per API topic bucket) and a **people** list for the **selected category only**. Each panel has its own `ScrollView` viewport; keyboard focus picks which panel reacts to arrow keys.
 
+## Repository layout
+
+- **Repo root** — `README.md` is the public landing page (summary and links). `LICENSE` is MIT. This study guide is the long-form architecture doc.
+- **`rcAskZulip/`** — The npm package (`rcaskzulip`): `package.json`, TypeScript sources under `source/`, compiled `dist/` (gitignored), and `readme.md` for install, run, and tests.
+
 ## How it works (high level)
 
 1. `cli.tsx` calls `render(<App />, { interactive: true, alternateScreen: true })`, then **`await waitUntilExit()`** so the Node process stays attached until Ink unmounts. If **stdin is not a TTY** (some IDE runners), Ink cannot use raw mode; a long-interval **`setInterval` keep-alive** stops the event loop from going idle right after `fetch` rejects—otherwise Node fires **`beforeExit`**, Ink tears down, and the API error never stays on screen. Real terminals use **raw stdin** (via `useInput` with `isActive: isRawModeSupported`) instead.
