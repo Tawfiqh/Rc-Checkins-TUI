@@ -2,7 +2,7 @@
 
 ## What we're building
 
-A small Ink (React-in-the-terminal) CLI in `my-ink-cli` that greets the user and loads **check-in pair** topics from a local API (`http://localhost:8000/api/checkin-pair`). The UI uses **two panels**: a **category** list (one row per API topic bucket) and a **people** list for the **selected category only**. Each panel has its own `ScrollView` viewport; keyboard focus picks which panel reacts to arrow keys.
+A small Ink (React-in-the-terminal) CLI in `rcAskZulip` that greets the user and loads **check-in pair** topics from a local API (`http://localhost:8000/api/checkin-pair`). The UI uses **two panels**: a **category** list (one row per API topic bucket) and a **people** list for the **selected category only**. Each panel has its own `ScrollView` viewport; keyboard focus picks which panel reacts to arrow keys.
 
 ## How it works (high level)
 
@@ -18,7 +18,7 @@ A small Ink (React-in-the-terminal) CLI in `my-ink-cli` that greets the user and
 
 - **`ink-scroll-view` instead of hand-rolled paging in the UI** — Smooth line/page scrolling, stable measurement, and a clear viewport (bordered box). The older `paging.ts` helpers remain in the repo for unit-tested page math if you ever need server-side or non-UI paging again; the main screen does not use them for the primary layout.
 - **Two panels + topic grouping** — Users pick a **category** first, then read **people** in that bucket only (large APIs stay navigable). Grouping lives in a tiny pure module with AVA tests so interviewers can reason about ordering without reading Ink layout code.
-- **Ink **v7** + React **19** + Node **≥22** — `alternateScreen` (and the current Ink README options like `interactive`) ship in Ink 7; Ink 7 requires React ≥19.2 and Node ≥22. **`ink-scroll-view`** still lists peer `ink: ^5 || ^6`, so `my-ink-cli/.npmrc` sets **`legacy-peer-deps=true`** so npm installs Ink 7 anyway; the component has worked in practice, but if something breaks, check for an `ink-scroll-view` release that adds Ink 7 to peers.
+- **Ink **v7** + React **19** + Node **≥22** — `alternateScreen` (and the current Ink README options like `interactive`) ship in Ink 7; Ink 7 requires React ≥19.2 and Node ≥22. **`ink-scroll-view`** still lists peer `ink: ^5 || ^6`, so `rcAskZulip/.npmrc` sets **`legacy-peer-deps=true`** so npm installs Ink 7 anyway; the component has worked in practice, but if something breaks, check for an `ink-scroll-view` release that adds Ink 7 to peers.
 - **`alternateScreen: true`** — Keeps the main shell scrollback clean while the app runs; tradeoff: no scrollback inside the TUI session (normal for full-screen TUIs). Ignored when stdout is not a TTY (CI, pipes).
 - **`useInput` + ref methods** — The scroll component does not capture stdin; the app calls `scrollBy` / `scrollToTop` on `ScrollViewRef` (per library design). **`isActive` is `useStdin().isRawModeSupported`**, not hard-coded `true`: calling `setRawMode(true)` when stdin is not a TTY **throws**, Ink’s error boundary exits, and the user never sees the fetch error. When the API fails but stdin **is** a TTY, raw mode keeps stdin **ref’d** so the process does not go idle and unmount as soon as the failed `fetch` completes.
 - **Separate `paging.ts`** — Page math is still easy to unit test without rendering Ink (AVA runs `dist/**/*.test.js` after `tsc`).

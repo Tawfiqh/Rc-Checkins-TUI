@@ -173,13 +173,13 @@ _(PRs welcome. Append new entries at the end. Repos must have 100+ stars and sho
 Use [create-ink-app](https://github.com/vadimdemedes/create-ink-app) to quickly scaffold a new Ink-based CLI.
 
 ```sh
-npx create-ink-app my-ink-cli
+npx create-ink-app rcAskZulip
 ```
 
 Alternatively, create a TypeScript project:
 
 ```sh
-npx create-ink-app --typescript my-ink-cli
+npx create-ink-app --typescript rcAskZulip
 ```
 
 <details><summary>Manual JavaScript setup</summary>
