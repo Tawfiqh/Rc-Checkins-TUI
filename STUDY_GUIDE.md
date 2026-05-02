@@ -6,7 +6,7 @@ A small Ink (React-in-the-terminal) CLI in `my-ink-cli` that greets the user and
 
 ## How it works (high level)
 
-1. `cli.tsx` parses flags with `meow` and calls `render(<App />, { interactive: true, alternateScreen: true })` so the TUI draws on the terminal’s **alternate screen** (like vim/htop): on exit, the previous scrollback is restored instead of leaving the session output mixed with the UI.
+1. `cli.tsx` calls `render(<App />, { interactive: true, alternateScreen: true })`, then **`await waitUntilExit()`** so the Node process stays attached until Ink unmounts. If **stdin is not a TTY** (some IDE runners), Ink cannot use raw mode; a long-interval **`setInterval` keep-alive** stops the event loop from going idle right after `fetch` rejects—otherwise Node fires **`beforeExit`**, Ink tears down, and the API error never stays on screen. Real terminals use **raw stdin** (via `useInput` with `isActive: isRawModeSupported`) instead.
 2. `App` fetches JSON from the API; `parseTopicKeyedCheckins` turns the body into a flat list and stores it in React state.
 3. `groupCheckinsByTopicInFirstSeenOrder` (in `group-checkins-by-topic.ts`) rebuilds **topic groups** in first-seen order (same order as the flattened list walk) so the category panel matches API ordering without re-parsing the raw map.
 4. Two side-by-side bordered panels (Ink `Box`): **Categories** (~36% width) and **People & check-ins** (remaining width). Each wraps an **ink-scroll-view** `ScrollView`.
@@ -20,7 +20,7 @@ A small Ink (React-in-the-terminal) CLI in `my-ink-cli` that greets the user and
 - **Two panels + topic grouping** — Users pick a **category** first, then read **people** in that bucket only (large APIs stay navigable). Grouping lives in a tiny pure module with AVA tests so interviewers can reason about ordering without reading Ink layout code.
 - **Ink **v7** + React **19** + Node **≥22** — `alternateScreen` (and the current Ink README options like `interactive`) ship in Ink 7; Ink 7 requires React ≥19.2 and Node ≥22. **`ink-scroll-view`** still lists peer `ink: ^5 || ^6`, so `my-ink-cli/.npmrc` sets **`legacy-peer-deps=true`** so npm installs Ink 7 anyway; the component has worked in practice, but if something breaks, check for an `ink-scroll-view` release that adds Ink 7 to peers.
 - **`alternateScreen: true`** — Keeps the main shell scrollback clean while the app runs; tradeoff: no scrollback inside the TUI session (normal for full-screen TUIs). Ignored when stdout is not a TTY (CI, pipes).
-- **`useInput` + ref methods** — The scroll component does not capture stdin; the app calls `scrollBy` / `scrollToTop` on `ScrollViewRef` (per library design).
+- **`useInput` + ref methods** — The scroll component does not capture stdin; the app calls `scrollBy` / `scrollToTop` on `ScrollViewRef` (per library design). **`isActive` is `useStdin().isRawModeSupported`**, not hard-coded `true`: calling `setRawMode(true)` when stdin is not a TTY **throws**, Ink’s error boundary exits, and the user never sees the fetch error. When the API fails but stdin **is** a TTY, raw mode keeps stdin **ref’d** so the process does not go idle and unmount as soon as the failed `fetch` completes.
 - **Separate `paging.ts`** — Page math is still easy to unit test without rendering Ink (AVA runs `dist/**/*.test.js` after `tsc`).
 
 ## How each piece works
@@ -34,7 +34,7 @@ A small Ink (React-in-the-terminal) CLI in `my-ink-cli` that greets the user and
 
 ## Things that don't work well
 
-- **API must be up** — If `localhost:8000` is down, the user sees the error next to the greeting; the scroll panel only appears after a successful load with at least one item.
+- **API must be up** — If `localhost:8000` is down, the UI shows a **red/yellow error block** (and a loading line while the request is in flight). The two-panel layout only appears after a successful load with at least one item. **`q`** exits when raw mode works and an error is shown; otherwise use **Ctrl+C** (or kill the process if stdin is not interactive).
 - **Response shape is strict** — Top level must be an object mapping topic → array of check-ins. A JSON array at the top level, `null`, or a topic whose value is not an array yields `invalidShape` (yellow hint); well-formed entries are still shown when some keys are wrong.
 - **`reservedRows` is a heuristic** — The constant subtracted from `stdout.rows` approximates space for the greeting, border, and footer; very small terminals might look tight until you tweak `reservedRows` or padding.
 - **Alternate screen** — You cannot scroll the terminal buffer to see past frames of the UI; that is expected terminal behavior, not an Ink bug.

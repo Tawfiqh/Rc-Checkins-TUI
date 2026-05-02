@@ -1,7 +1,7 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Box, Text, useInput, useStdout } from 'ink';
-import { ScrollView, type ScrollViewRef } from 'ink-scroll-view';
-import { groupCheckinsByTopicInFirstSeenOrder } from './group-checkins-by-topic.js';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
+import {Box, Text, useApp, useInput, useStdin, useStdout, type Key} from 'ink';
+import {ScrollView, type ScrollViewRef} from 'ink-scroll-view';
+import {groupCheckinsByTopicInFirstSeenOrder} from './group-checkins-by-topic.js';
 import {
 	parseTopicKeyedCheckins,
 	type CheckinItem,
@@ -48,6 +48,26 @@ function scrollItemIntoView(view: ScrollViewRef, index: number): void {
 	view.scrollTo(clamped);
 }
 
+function applyPeoplePanelScroll(view: ScrollViewRef, key: Key): void {
+	if (key.upArrow) {
+		view.scrollBy(-1);
+	}
+
+	if (key.downArrow) {
+		view.scrollBy(1);
+	}
+
+	if (key.pageUp) {
+		const height = view.getViewportHeight() || 1;
+		view.scrollBy(-height);
+	}
+
+	if (key.pageDown) {
+		const height = view.getViewportHeight() || 1;
+		view.scrollBy(height);
+	}
+}
+
 export default function App() {
 	const [data, setData] = useState<CheckinItem[]>();
 	const [error, setError] = useState<string>();
@@ -56,7 +76,9 @@ export default function App() {
 	const [panelFocus, setPanelFocus] = useState<PanelFocus>('categories');
 	const categoryScrollRef = useRef<ScrollViewRef>(null);
 	const peopleScrollRef = useRef<ScrollViewRef>(null);
-	const { stdout } = useStdout();
+	const {stdout} = useStdout();
+	const {isRawModeSupported} = useStdin();
+	const {exit} = useApp();
 
 	const topicGroups = useMemo(
 		() => groupCheckinsByTopicInFirstSeenOrder(data ?? []),
@@ -76,7 +98,7 @@ export default function App() {
 
 		void (async () => {
 			try {
-				const { items, invalidShape } = await loadFromApi();
+				const {items, invalidShape} = await loadFromApi();
 				if (!cancelled) {
 					setData(items);
 					if (invalidShape) {
@@ -150,7 +172,12 @@ export default function App() {
 	const listActive = data !== undefined && data.length > 0;
 
 	useInput(
-		(_input, key) => {
+		(input, key) => {
+			if (error !== undefined && input === 'q' && !key.ctrl && !key.meta) {
+				exit();
+				return;
+			}
+
 			if (key.tab) {
 				setPanelFocus(f => (f === 'categories' ? 'people' : 'categories'));
 				return;
@@ -167,12 +194,18 @@ export default function App() {
 			}
 
 			if (panelFocus === 'categories') {
+				if (!listActive) {
+					return;
+				}
+
 				if (key.upArrow) {
 					setSelectedTopicIndex(i => Math.max(0, i - 1));
 				}
 
 				if (key.downArrow) {
-					setSelectedTopicIndex(i => Math.min(topicGroups.length - 1, i + 1));
+					setSelectedTopicIndex(i =>
+						Math.min(Math.max(0, topicGroups.length - 1), i + 1),
+					);
 				}
 
 				return;
@@ -183,25 +216,15 @@ export default function App() {
 				return;
 			}
 
-			if (key.upArrow) {
-				view.scrollBy(-1);
-			}
-
-			if (key.downArrow) {
-				view.scrollBy(1);
-			}
-
-			if (key.pageUp) {
-				const height = view.getViewportHeight() || 1;
-				view.scrollBy(-height);
-			}
-
-			if (key.pageDown) {
-				const height = view.getViewportHeight() || 1;
-				view.scrollBy(height);
-			}
+			applyPeoplePanelScroll(view, key);
 		},
-		{ isActive: listActive },
+		{
+			// Raw mode only when stdin supports it; otherwise `setRawMode(true)` throws and
+			// Ink unmounts before the API error can render. When raw mode is on, stdin stays
+			// ref'd so Node does not go idle right after `fetch` settles (which would fire
+			// `beforeExit` and tear the app down).
+			isActive: isRawModeSupported,
+		},
 	);
 
 	const categoryBorder = panelFocus === 'categories' ? 'cyan' : 'gray';
@@ -209,11 +232,29 @@ export default function App() {
 
 	return (
 		<Box flexDirection="column">
-			<Box flexDirection="row" flexWrap="wrap" marginBottom={1}>
-				{error !== undefined && <Text color="yellow"> ({error})</Text>}
-			</Box>
+			{data === undefined && error === undefined && (
+				<Box marginBottom={1}>
+					<Text dimColor>
+						Connecting to http://localhost:8000/api/checkin-pair …
+					</Text>
+				</Box>
+			)}
 
-			{data !== undefined && data.length === 0 && (
+			{error !== undefined && (
+				<Box flexDirection="column" marginBottom={1}>
+					<Text bold color="red">
+						Could not load check-ins
+					</Text>
+					<Text color="yellow">{error}</Text>
+					<Text dimColor>
+						Start the server on port 8000 (or fix the URL), then run this CLI
+						again. Press Ctrl+C to quit
+						{isRawModeSupported ? ' or q to exit.' : '.'}
+					</Text>
+				</Box>
+			)}
+
+			{data !== undefined && data.length === 0 && error === undefined && (
 				<Text dimColor>No check-in pairs returned.</Text>
 			)}
 
